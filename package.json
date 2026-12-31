@@ -1,0 +1,26 @@
+{
+    "name": "one-small-moon",
+    "version": "1.0.0",
+    "description": "One Small Moon: a small and friendly puzzle about a moon where things grow",
+    "type": "module",
+    "license": "(MIT AND CC-BY-SA-4.0)",
+    "private": true,
+    "imports": {
+        "#now:*": "./@types/servicenow/fluent/*/index.js"
+    },
+    "scripts": {
+        "includes": "node scripts/build-includes.mjs",
+        "pages": "node scripts/native.mjs pages",
+        "build": "node scripts/native.mjs build",
+        "check": "node scripts/native.mjs check",
+        "deploy": "node scripts/native.mjs install",
+        "prove": "node scripts/prove.mjs",
+        "test": "node --test \"test/**/*.test.mjs\"",
+        "bots": "node scripts/bots.mjs 200"
+    },
+    "devDependencies": {
+        "@servicenow/sdk": "4.14.3",
+        "@servicenow/glide": "27.0.5",
+        "typescript": "5.5.4"
+    }
+}

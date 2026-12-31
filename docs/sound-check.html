@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One Small Moon: sound check</title>
+<style>
+* { box-sizing: border-box; border-radius: 0 }
+body { margin: 0; padding: 32px 24px; background: #111; color: #EDEDED; font: 16px/24px 'Source Sans 3', 'Source Sans Pro', Helvetica, Arial, sans-serif }
+main { max-width: 960px; margin: 0 auto }
+h1 { font-size: 28px; line-height: 36px; margin: 0 0 8px }
+p { margin: 0 0 16px; color: #9A9A9A }
+button { font: inherit; padding: 4px 12px; min-width: 72px; background: #111; color: #EDEDED; border: 1px solid #EDEDED; cursor: pointer }
+button.main { background: #EDEDED; color: #000; font-weight: 700; padding: 8px 16px }
+button:focus-visible { outline: 3px solid #7FA0FF; outline-offset: 2px }
+#said { color: #EDEDED; min-height: 24px; margin: 16px 0 }
+ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid #EDEDED }
+li { display: grid; grid-template-columns: 88px 1fr 360px; gap: 16px; align-items: center; padding: 8px 0; border-bottom: 1px solid #4A4A4A }
+small { display: block; font-size: 14px; line-height: 20px; color: #9A9A9A }
+canvas { width: 360px; height: 40px; image-rendering: pixelated }
+@media (max-width: 760px) { li { grid-template-columns: 88px 1fr } canvas { grid-column: 1 / -1; width: 100% } }
+</style>
+</head>
+<body>
+<main>
+<h1>Sound check</h1>
+<p>Every sound of the game, made by the same code as in the game. Each picture shows how loud it is over time.</p>
+<button class="main" id="night">Play a night</button>
+<p id="said" aria-live="polite"></p>
+<ul id="list"></ul>
+</main>
+<script>
+const sound = (() => { const module0 = (() => {
+// The sounds of One Small Moon, written by the page itself: one short WAV file as a text for each move. Pure: no page, no
+// clock, no chance. The part "Audio player" of the platform plays it. Nobody needs to hear it to play.
+//   api.setState('tone', tones(story, settings, n) || old)
+// A client script has typed arrays, and no btoa, Blob or DataView.
+
+const { PI, sin, floor, round, min, max, abs } = Math;
+
+const RATE = 22050; // samples in a second, 16 bit, one channel
+const LOUD = 0.5; // no sound goes higher than this part of the full height
+/** From one step of a growth to the next, in ms. The page moves with the same clock. */
+const STEP = 260;
+
+// ---- the scale: C, D, E, G, A. Any of these notes may sound together. ----
+
+const FIVE = [0, 2, 4, 7, 9];
+/** Hz of a step of the scale. Step 0 is C4, step 5 is C5. */
+const note = (step) => 261.63 * 2 ** (floor(step / 5) + FIVE[((step % 5) + 5) % 5] / 12);
+
+/** Where a thing stands on the scale. Each line of growth goes up. */
+const HEIGHT = { sprout: 0, flower: 1, bush: 2, tree: 3, treehouse: 4, windmill: 5, lighthouse: 6, sun: 7, burrow: -2, carrots: 1, town: 3, rocket: 5 };
+const heightOf = (name) => HEIGHT[name] ?? 0;
+const isRabbits = (name) => ['burrow', 'carrots', 'town', 'rocket'].includes(name);
+
+// ---- voices: each gives notes. A note: { at ms, ms, hz, to (the Hz at its end), level, rise ms, dies (ms to a third), parts, sway } ----
+// parts: [times the Hz, level, how much faster it dies]
+
+const BELL = [[1, 1, 1], [2, 0.32, 1.6], [3.01, 0.13, 2.6], [5.4, 0.05, 5]];
+const WOOD = [[1, 1, 1], [3.93, 0.3, 4], [9.2, 0.08, 9]];
+const WARM = [[1, 1, 1], [1.003, 0.6, 1], [2, 0.28, 1.4], [3, 0.1, 2]];
+const PLAIN = [[1, 1, 1]];
+
+const bell = (at, step, level = 0.3, ms = 620) => ({ at, ms, hz: note(step), level, rise: 4, dies: ms / 3.6, parts: BELL });
+const wood = (at, step, level = 0.34, ms = 240) => ({ at, ms, hz: note(step), level, rise: 3, dies: ms / 4.5, parts: WOOD });
+const warm = (at, step, level, ms) => ({ at, ms, hz: note(step), level, rise: ms * 0.22, dies: ms * 0.6, parts: WARM });
+/** A rabbit: a spring that swings out while it goes up a little. */
+const boing = (at, step, level) => ({ at, ms: 230, hz: note(step) * 0.8, to: note(step) * 1.15, level, rise: 6, dies: 75, parts: PLAIN, sway: { hz: 19, depth: 0.16, dies: 80 } });
+/** A rabbit goes to sleep: a yawn that falls by an octave and gets softer. */
+const yawn = (at, step) => ({ at, ms: 560, hz: note(step), to: note(step - 5), level: 0.26, rise: 70, dies: 260, parts: [[1, 1, 1], [2, 0.12, 1.5]], sway: { hz: 5, depth: 0.012, dies: 900 } });
+/** Soft noise that goes dull: the ground after a meteor. `from` and `to` say how bright (0 to 1). */
+const hiss = (at, ms, level, from, to) => ({ at, ms, noise: true, level, rise: 25, dies: ms / 3, from, to });
+/** A note played backwards: it swells up and stops softly. */
+const backwards = (at, step, level) => ({ at, ms: 170, hz: note(step), level, rise: 125, dies: 9999, parts: [[1, 1, 1], [2, 0.25, 1]] });
+
+/** The tunes for the first of the four best things: [step of the scale, half steps of time, length in ms]. */
+const TUNES = {
+    lighthouse: [[3, 0], [5, 1], [6, 2], [8, 3], [6, 5], [8, 6], [10, 7]],
+    sun: [[0, 0], [2, 1], [3, 2], [5, 3], [7, 4], [8, 5], [10, 6], [8, 8], [10, 9], [12, 10]],
+    town: [[5, 0], [5, 1], [7, 2], [5, 3], [8, 4], [7, 6], [5, 7], [10, 8]],
+    rocket: [[0, 0], [2, 0.75], [4, 1.5], [6, 2.25], [8, 3], [10, 3.75], [12, 4.5], [14, 5.25]],
+};
+const BEAT = 135;
+function tune(name, at) {
+    const voice = isRabbits(name) ? wood : bell;
+    const all = TUNES[name];
+    const end = all[all.length - 1][1];
+    return [
+        ...all.map(([step, when]) => voice(at + when * BEAT, step, when === end ? 0.3 : 0.24, when === end ? 900 : 480)),
+        // Two long low notes hold it together.
+        warm(at, name === 'sun' ? -5 : -2, 0.14, (end * BEAT) / 2 + 300), warm(at + (end * BEAT) / 2, -5, 0.16, (end * BEAT) / 2 + 800),
+        bell(at + end * BEAT + 90, all[all.length - 1][0] - 3, 0.12, 800),
+    ];
+}
+/** The things whose first growth gets a tune. */
+const TUNED = Object.keys(TUNES);
+
+/** One growth. Each step of the line and each step of a chain goes up. Four or more add a second bell on top. */
+function growth({ next, size, chain }, at) {
+    const step = heightOf(next) + chain + 2;
+    const loud = min(0.36, 0.28 + 0.02 * chain);
+    if (isRabbits(next)) return [wood(at, step, loud, 300), wood(at + 80, step + 2, loud * 0.7, 300)];
+    return [bell(at, step, loud), ...(chain > 1 ? [bell(at + 50, step - 3, loud * 0.35, 420)] : []), ...(size > 3 ? [bell(at + 95, step + 3, loud * 0.55, 520)] : [])];
+}
+
+/**
+ * When each entry of a story happens, in ms after the press. The thing drops at 0, each growth comes 260 ms after the one
+ * before, rabbits hop with the first growth, and go to sleep one step after the last one.
+ */
+function timesOf(story) {
+    let steps = 0;
+    let sleeping = false;
+    let after = 0;
+    return story.map(({ kind }) => {
+        if (kind === 'grow') { steps += 1; sleeping = false; return steps * STEP; }
+        if (kind === 'hop') return STEP;
+        if (kind === 'sleep') { if (!sleeping) steps += 1; sleeping = true; return steps * STEP; }
+        if (kind === 'wish' || kind === 'over') { after += 1; return (steps + after) * STEP; }
+        return 0;
+    });
+}
+
+/** The notes of a story. `found`: the names that this player has grown before. A tune is for the first one only. */
+function notesOf(story, found = []) {
+    const times = timesOf(story);
+    const heard = found.slice();
+    const all = [];
+    let [hops, naps] = [0, 0];
+    story.forEach((one, i) => {
+        const at = times[i];
+        switch (one.kind) {
+            case 'put':
+                all.push(...(one.what === 'rabbit' ? [boing(at, 4, 0.3)] : [wood(at, heightOf(one.what), 0.3)]));
+                break;
+            case 'beam': // light that comes down, and then it is a thing
+                [12, 10, 8].forEach((step, k) => all.push(bell(at + k * 45, step, 0.1, 380)));
+                break;
+            case 'grow':
+                if (TUNES[one.next] && !heard.includes(one.next)) { heard.push(one.next); all.push(...tune(one.next, at)); } else all.push(...growth(one, at));
+                break;
+            case 'hop': // many rabbits, and still a quiet sound
+                if (hops < 3) all.push(boing(at + hops * 55, 5 + hops, 0.09));
+                hops += 1;
+                break;
+            case 'sleep':
+                if (naps < 3) all.push(yawn(at + naps * 90, 3 - naps));
+                naps += 1;
+                break;
+            case 'meteor':
+                all.push({ at, ms: 300, hz: 150, to: 52, level: 0.5, rise: 4, dies: 95, parts: PLAIN }, hiss(at, 150, 0.16, 0.35, 0.08), hiss(at + 90, 560, 0.1, 0.75, 0.25));
+                break;
+            case 'back':
+                [7, 5, 3, 0].forEach((step, k) => all.push(backwards(at + k * 75, step, 0.12 + 0.03 * k)));
+                break;
+            case 'pocket':
+                all.push(wood(at, 2, 0.2, 170), wood(at + 75, 0, 0.22, 200));
+                break;
+            case 'wish':
+                [5, 7, 10].forEach((step, k) => all.push(bell(at + k * 85, step, 0.2, 560)));
+                break;
+            case 'over':
+                if (one.why === 'sunrise') {
+                    [-5, 0, 2, 3, 5].forEach((step, k) => all.push(warm(at + k * 60, step, 0.13, 2200)));
+                    [5, 7, 8, 10].forEach((step, k) => all.push(bell(at + 420 + k * 190, step, 0.13, 800)));
+                } else {
+                    [-1, 1, 5].forEach((step) => all.push(warm(at, step, 0.13, 900)));
+                    [-5, 0, 2, 3].forEach((step) => all.push(warm(at + 560, step, 0.14, 1300)));
+                }
+                break;
+            // These three come from the page, not from the engine.
+            case 'no': // something stands there already
+                all.push(wood(at, -5, 0.2, 120), wood(at + 70, -5, 0.14, 120));
+                break;
+            case 'pick': // the meteor waits for a press
+                all.push(hiss(at, 260, 0.08, 0.2, 0.6), wood(at, 1, 0.16, 160));
+                break;
+            case 'begin': // a new moon
+                [0, 3, 5].forEach((step, k) => all.push(bell(at + k * 110, step, 0.18, 700)));
+                break;
+            default:
+        }
+    });
+    return all;
+}
+
+// ---- from notes to samples ----
+
+const FALL = round(RATE * 0.025); // every note ends with this fade
+
+function addTone(wave, { at, ms, hz, to = hz, level, rise, dies, parts, sway }) {
+    const from = round((RATE * at) / 1000);
+    const count = round((RATE * ms) / 1000);
+    const up = max(1, round((RATE * rise) / 1000));
+    const glide = to !== hz || sway;
+    for (const [times, share, faster] of parts) {
+        const turn = (2 * PI * hz * times) / RATE;
+        const lose = Math.exp((-1000 * faster) / (RATE * dies));
+        let gain = level * share;
+        // A still tone needs no sine for each sample: each one follows from the two before it.
+        const twice = 2 * Math.cos(turn);
+        let [last, now] = [sin(-turn), 0];
+        let phase = 0;
+        for (let i = 0; i < count; i += 1) {
+            const edge = i < up ? i / up : 1;
+            const left = count - 1 - i;
+            wave[from + i] += now * gain * (left < FALL ? edge * (left / FALL) : edge);
+            gain *= lose;
+            if (glide) {
+                const swing = sway ? sway.depth * sin((2 * PI * sway.hz * i) / RATE) * Math.exp((-1000 * i) / (RATE * sway.dies)) : 0;
+                phase += turn * (1 + ((to / hz - 1) * i) / count + swing);
+                now = sin(phase);
+            } else {
+                const next = twice * now - last;
+                last = now;
+                now = next;
+            }
+        }
+    }
+}
+function addNoise(wave, { at, ms, level, rise, dies, from: bright, to }) {
+    const from = round((RATE * at) / 1000);
+    const count = round((RATE * ms) / 1000);
+    const up = max(1, round((RATE * rise) / 1000));
+    const lose = Math.exp(-1000 / (RATE * dies));
+    let [gain, seed, soft] = [level, 20261224, 0];
+    for (let i = 0; i < count; i += 1) {
+        seed = (seed * 16807) % 2147483647;
+        soft += (seed / 1073741824 - 1 - soft) * (bright + ((to - bright) * i) / count);
+        const left = count - 1 - i;
+        wave[from + i] += soft * gain * min(1, i / up, left / FALL);
+        gain *= lose;
+    }
+}
+
+/** The samples of some notes, from -1 to 1, never louder than LOUD. */
+function waveOf(notes) {
+    const wave = new Float32Array(max(...notes.map(({ at, ms }) => round((RATE * at) / 1000) + round((RATE * ms) / 1000))) + 16);
+    for (const one of notes) (one.noise ? addNoise : addTone)(wave, one);
+    let peak = 0;
+    for (let i = 0; i < wave.length; i += 1) peak = max(peak, abs(wave[i]));
+    if (peak > LOUD) for (let i = 0; i < wave.length; i += 1) wave[i] *= LOUD / peak;
+    return wave;
+}
+
+const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function base64(bytes) {
+    if (bytes.toBase64) return bytes.toBase64();
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+        const [a, b, c] = [bytes[i], bytes[i + 1] || 0, bytes[i + 2] || 0];
+        out += ABC[a >> 2] + ABC[((a & 3) << 4) | (b >> 4)] + (i + 1 < bytes.length ? ABC[((b & 15) << 2) | (c >> 6)] : '=') + (i + 2 < bytes.length ? ABC[c & 63] : '=');
+    }
+    return out;
+}
+
+/**
+ * The samples as the address of a WAV file. The player does not play an address that it has just played, so the number n
+ * stands in the last 16 samples, which are silent: each of them is 0 or 1 of 32,767. Nobody can hear that.
+ */
+function address(wave, n) {
+    const size = 2 * wave.length;
+    const bytes = new Uint8Array(44 + size);
+    const word = (at, letters) => { for (let i = 0; i < letters.length; i += 1) bytes[at + i] = letters.charCodeAt(i); };
+    const number = (at, value, length) => { for (let i = 0; i < length; i += 1) bytes[at + i] = (value >> (8 * i)) & 255; };
+    word(0, 'RIFF'); number(4, 36 + size, 4); word(8, 'WAVEfmt ');
+    number(16, 16, 4); number(20, 1, 2); number(22, 1, 2); number(24, RATE, 4); number(28, 2 * RATE, 4); number(32, 2, 2); number(34, 16, 2);
+    word(36, 'data'); number(40, size, 4);
+    for (let i = 0; i < wave.length; i += 1) {
+        const value = i < wave.length - 16 ? round(32767 * wave[i]) : (n >> (wave.length - 1 - i)) & 1;
+        bytes[44 + 2 * i] = value & 255;
+        bytes[45 + 2 * i] = (value >> 8) & 255;
+    }
+    return `data:audio/wav;base64,${base64(bytes)}`;
+}
+
+/**
+ * The `sources` of the Audio player for one move, a list with exactly one address, or null when there is nothing to hear.
+ * On null leave the state as it is.
+ * story: from E.play(), or a list with one of { kind: 'no' }, { kind: 'pick' }, { kind: 'begin' }.
+ * settings: { sound: false } gives null. { found: [names] } are the things grown before this move.
+ * n: a number that goes up by one with each call. It makes each address a new one.
+ */
+function tones(story, settings = {}, n = 0) {
+    if (!story || (settings && settings.sound === false)) return null;
+    const notes = notesOf(story, (settings && settings.found) || []);
+    return notes.length ? [address(waveOf(notes), n)] : null;
+}
+
+return { STEP, note, TUNED, timesOf, notesOf, waveOf, tones };
+})();
+return module0; })();
+const { moonEngine } = (() => { const module0 = (() => {
+// The rules of One Small Moon. Pure: no page, no clock, no chance outside the seed. The same text runs in the browser, on
+// the server (which plays each finished night again) and in the bots. So it is one function with no import.
+function moonEngine() {
+    const NIGHT = 150; // moves until sunrise on the full moon. Read night.length: other moons and a first night are shorter
+    const LENGTH = { full: NIGHT, ring: 110, crescent: 90, twins: 90 }; // a small moon has a short night
+    const HELP = { meteor: 1, rewind: 3 }; // what a night starts with
+    /** Each line grows from left to right: three alike become the next one. */
+    const PLANTS = ['sprout', 'flower', 'bush', 'tree', 'treehouse', 'windmill', 'lighthouse', 'sun'];
+    const RABBITS = ['burrow', 'carrots', 'town', 'rocket'];
+    const GROWS = {};
+    [PLANTS, RABBITS].forEach((all) => all.forEach((one, i) => { if (all[i + 1]) GROWS[one] = all[i + 1]; }));
+    /** The points for growing it. At sunrise each thing on the moon pays them once more. */
+    const WORTH = { sprout: 5, flower: 20, bush: 80, tree: 300, treehouse: 1200, windmill: 5000, lighthouse: 20000, sun: 100000,
+        rabbit: 0, burrow: 30, carrots: 250, town: 2000, rocket: 15000 };
+    /** The things come from a bag of 40, mixed again when it is empty. So every night is fair: no crowd of rabbits, no hour with no moonbeam. */
+    const BAG = [['sprout', 25], ['flower', 6], ['bush', 1], ['rabbit', 6], ['moonbeam', 2]];
+    const BAG_SIZE = BAG.reduce((sum, [, many]) => sum + many, 0);
+    const SHAPES = {
+        full: ['.####.', '######', '######', '######', '######', '.####.'],
+        ring: ['.####.', '######', '##..##', '##..##', '######', '.####.'],
+        crescent: ['..###.', '.####.', '####..', '####..', '.####.', '..###.'],
+        twins: ['###...', '###...', '#####.', '.#####', '...###', '...###'],
+    };
+    const WIDE = 6;
+    const PLACES = '0123456789abcdefghijklmnopqrstuvwxyz';
+
+    // ---- chance: a number from 0 to 1 for a seed, a stream and a count. The order of the questions does not matter. ----
+    const chance = (seed, stream, n) => {
+        let h = (seed ^ Math.imul(stream + 1, 0x9E3779B1) ^ Math.imul(n + 1, 0x85EBCA6B)) >>> 0;
+        h = Math.imul(h ^ (h >>> 16), 0x21F0AAAD); h = Math.imul(h ^ (h >>> 15), 0x735A2D97);
+        return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+    };
+    const [START, DRAW, HOP, LUCK, WISH] = [1, 2, 3, 4, 5];
+
+    // ---- the board: 36 places. null is no ground, '' is free ground. ----
+    const around = PLACES.split('').map((_, i) => [i - WIDE, i % WIDE ? i - 1 : -1, i % WIDE < WIDE - 1 ? i + 1 : -1, i + WIDE].filter((j) => j >= 0 && j < 36));
+    const near = (cells, i) => around[i].filter((j) => cells[j] !== null);
+    /** All places that hold the same thing and touch each other, from i on. */
+    const group = (cells, i, what = cells[i]) => {
+        const all = [i];
+        for (let k = 0; k < all.length; k += 1) near(cells, all[k]).forEach((j) => { if (cells[j] === what && !all.includes(j)) all.push(j); });
+        return all;
+    };
+
+    /** One mixed bag. The things of one kind are spread over the whole bag, each at a place by chance in its own part. */
+    let mixed = { seed: null, bag: -1, things: [] }; // the last bag, kept only to save time
+    const mix = (seed, bag) => {
+        const all = [];
+        BAG.forEach(([what, many], line) => { for (let k = 0; k < many; k += 1) all.push([(k + chance(seed, DRAW, bag * 1000 + line * 100 + k)) / many, what]); });
+        const things = all.sort((a, b) => a[0] - b[0]).map(([, what]) => what);
+        // Sometimes the bush of a bag is a whole tree.
+        if (chance(seed, LUCK, bag) < 0.25) things[things.indexOf('bush')] = 'tree';
+        return { seed, bag, things };
+    };
+    const draw = (seed, n) => {
+        const bag = Math.floor(n / BAG_SIZE);
+        if (mixed.seed !== seed || mixed.bag !== bag) mixed = mix(seed, bag);
+        const what = mixed.things[n % BAG_SIZE];
+        // The first moves are quiet: no rabbit before the player knows how things grow.
+        return n < 7 && (what === 'rabbit' || what === 'moonbeam') ? 'sprout' : what;
+    };
+    /** The first night of a player. Only one place glows, and a press there starts a chain: sprout, flower, bush, tree. */
+    const FIRST = { press: 15, length: 110, cells: { 14: 'sprout', 16: 'sprout', 3: 'flower', 9: 'flower', 21: 'bush', 27: 'bush', 29: 'sprout', 6: 'sprout', 24: 'flower', 11: 'bush' },
+        draws: ['sprout', 'sprout', 'sprout', 'flower', 'sprout', 'sprout', 'sprout', 'flower', 'rabbit', 'sprout', 'sprout', 'sprout', 'moonbeam'] };
+    const drawn = (night) => (night.first && FIRST.draws[night.drawn]) || draw(night.seed, night.drawn);
+
+    // ---- wishes: one at a time. Each gives one help. ----
+    const WISHES = [['grow', 'bush', 2], ['grow', 'tree', 1], ['asleep', 'burrow', 1], ['four', '', 1], ['grow', 'carrots', 1], ['chain', '', 2], ['grow', 'treehouse', 1],
+        ['asleep', 'burrow', 5], ['grow', 'tree', 4], ['four', '', 3], ['grow', 'windmill', 1], ['chain', '', 3], ['grow', 'town', 1], ['grow', 'lighthouse', 1]];
+    /** The wishes come in pairs that are about as hard, and the seed says which one of a pair is first. A first night takes them as they stand. */
+    const wishOf = ({ seed, first }, n) => { const swap = !first && chance(seed, WISH, n >> 1) < 0.5 ? 1 : 0; const [kind, what, need] = WISHES[(n ^ swap) % WISHES.length]; return { n, kind, what, need, have: 0, gift: n % 2 ? 'rewind' : 'meteor' }; };
+
+    function begin({ seed, shape: asked = 'full', first = false }) {
+        // The first night has its own full moon.
+        const shape = !first && Object.keys(SHAPES).includes(asked) ? asked : 'full';
+        const ground = SHAPES[shape].join('').split('').map((c) => (c === '#' ? '' : null));
+        const night = { seed, shape, first, length: first ? FIRST.length : LENGTH[shape], turn: 0, drawn: 0, cells: ground, ages: {}, born: 0, hand: '', next: '', pocket: '', score: 0, meteor: HELP.meteor, rewind: HELP.rewind,
+            wish: wishOf({ seed, first }, 0), granted: 0, undone: 0, over: '', best: '', grown: {}, moves: '', before: null };
+        if (first) Object.keys(FIRST.cells).forEach((i) => { night.cells[i] = FIRST.cells[i]; });
+        else {
+            const free = ground.map((c, i) => (c === '' ? i : -1)).filter((i) => i >= 0);
+            const things = ['sprout', 'sprout', 'sprout', 'sprout', 'sprout', 'flower', 'flower', 'flower', 'bush', 'bush'].slice(0, Math.round(free.length / 3.2));
+            things.forEach((what, k) => {
+                for (let tries = 0; tries < 40; tries += 1) {
+                    const i = free[Math.floor(chance(seed, START, k * 40 + tries) * free.length)];
+                    if (night.cells[i] === '' && group(night.cells, i, what).length < 3) { night.cells[i] = what; return; }
+                }
+            });
+        }
+        night.hand = drawn(night); night.drawn += 1; night.next = drawn(night); night.drawn += 1;
+        return night;
+    }
+
+    const copy = (night) => ({ ...night, cells: night.cells.slice(), ages: { ...night.ages }, wish: { ...night.wish }, grown: { ...night.grown } });
+
+    /** Grows what stands on place i, again and again. Each growth goes into `story` for the page to show. */
+    function grow(night, i, story, chain = 0) {
+        const what = night.cells[i];
+        const all = GROWS[what] ? group(night.cells, i) : [i];
+        if (all.length < 3) return chain;
+        const next = GROWS[what];
+        const points = WORTH[next] * (all.length > 3 ? 2 : 1) * (chain + 1);
+        all.forEach((j) => { night.cells[j] = ''; });
+        night.cells[i] = next;
+        night.score += points;
+        night.grown[next] = (night.grown[next] || 0) + 1;
+        story.push({ kind: 'grow', at: i, from: all.slice(1), what, next, points, size: all.length, chain: chain + 1 });
+        const { wish } = night;
+        if ((wish.kind === 'grow' && wish.what === next) || (wish.kind === 'four' && all.length > 3)) wish.have += 1;
+        if (wish.kind === 'chain') wish.have = Math.max(wish.have, chain + 1);
+        return grow(night, i, story, chain + 1);
+    }
+    /** What a moonbeam becomes on place i: the thing that grows best there, or else a copy of the best neighbor. */
+    function beam(night, i) {
+        const things = near(night.cells, i).map((j) => night.cells[j]).filter((what) => what && what !== 'rabbit');
+        let best = { what: 'sprout', points: -1, worth: 0 };
+        [...new Set(things)].forEach((what) => {
+            const trial = copy(night); trial.cells[i] = what; trial.score = 0;
+            grow(trial, i, []);
+            if (trial.score > best.points || (trial.score === best.points && WORTH[what] > best.worth)) best = { what, points: trial.score, worth: WORTH[what] };
+        });
+        return best.what;
+    }
+
+    function hop(night, story) {
+        const { cells, ages } = night;
+        oldest(night).forEach((i, k) => {
+            const free = near(cells, i).filter((j) => cells[j] === '');
+            if (!free.length) return;
+            const to = free[Math.floor(chance(night.seed, HOP, night.turn * 40 + k) * free.length)];
+            cells[to] = 'rabbit'; cells[i] = ''; ages[to] = ages[i]; delete ages[i];
+            story.push({ kind: 'hop', at: to, from: i });
+        });
+        settle(night, story);
+    }
+    const oldest = ({ ages }) => Object.keys(ages).map(Number).sort((a, b) => ages[a] - ages[b]);
+    /** Rabbits with no way out, alone or as a group, go to sleep. */
+    function settle(night, story) {
+        const { cells, ages } = night;
+        const seen = [];
+        const asleep = [];
+        oldest(night).forEach((i) => {
+            if (seen.includes(i)) return;
+            const all = group(cells, i);
+            seen.push(...all);
+            if (!all.some((j) => near(cells, j).some((n) => cells[n] === ''))) asleep.push(...all);
+        });
+        sleep(night, asleep.sort((a, b) => ages[b] - ages[a]), story);
+    }
+    function sleep(night, places, story) {
+        places.forEach((i) => {
+            night.cells[i] = 'burrow'; delete night.ages[i];
+            night.score += WORTH.burrow; night.grown.burrow = (night.grown.burrow || 0) + 1;
+            if (night.wish.kind === 'asleep') night.wish.have += 1;
+            story.push({ kind: 'sleep', at: i, points: WORTH.burrow });
+        });
+        places.forEach((i) => { if (night.cells[i] === 'burrow') grow(night, i, story); });
+    }
+
+    const isFull = (night) => !night.cells.includes('');
+    // Rewind goes back as many moves as there are rewinds, but the page keeps only the last few moons.
+    const KEEP = 3;
+    const keep = (night, many) => (night && many ? { ...night, before: keep(night.before, many - 1) } : null);
+    /** The rewinds that stay after one step back. A rewind that came as the gift of the taken move goes away with it, so no wish pays twice. */
+    const rewindsAfter = ({ before, undone }) => (before ? before.rewind + before.undone - undone - 1 : -1);
+    const canRewind = (night) => !night.over && rewindsAfter(night) >= 0;
+    function end(night, story, early = false) {
+        const { wish } = night;
+        if (wish.have >= wish.need) {
+            // On a full moon a new rewind could not save the night, so the gift is a meteor.
+            const gift = isFull(night) && !canRewind(night) ? 'meteor' : wish.gift;
+            night[gift] += 1; night.granted += 1;
+            story.push({ kind: 'wish', gift, wish: { ...wish } });
+            night.wish = wishOf(night, wish.n + 1);
+        }
+        const left = night.cells.filter((what) => what && what !== 'rabbit');
+        night.best = left.concat(Object.keys(night.grown)).reduce((best, what) => ((WORTH[what] || 0) > (WORTH[best] || 0) ? what : best), night.best);
+        // A full moon is not lost yet while the player has a meteor, or can take the last move back.
+        if (night.turn >= night.length) night.over = 'sunrise';
+        else if (early || (isFull(night) && !night.meteor && !canRewind(night))) night.over = 'full';
+        if (night.over) {
+            const tally = left.reduce((sum, what) => sum + WORTH[what], 0);
+            night.score += tally;
+            story.push({ kind: 'over', why: night.over, tally });
+        }
+    }
+
+    /**
+     * One move: a place such as 'a', 'M' and a place for the meteor, 'P' for the pocket, 'U' to take the last move back,
+     * 'F' to end the night now.
+     * Gives a new night and the story of what happened. A move that is not allowed gives null.
+     */
+    function play(old, move) {
+        if (!/^(M?[0-9a-z]|[PUF])$/.test(move)) return null;
+        const kind = /[A-Z]/.test(move[0]) ? move[0] : '';
+        const place = PLACES.indexOf(move[move.length - 1]);
+        const story = [];
+        if (kind === 'U') {
+            if (!canRewind(old)) return null;
+            const back = { ...copy(old.before), rewind: rewindsAfter(old), undone: old.undone + 1, moves: `${old.moves}U` };
+            return { night: back, story: [{ kind: 'back' }] };
+        }
+        if (old.over) return null;
+        const night = copy(old);
+        // Three pocket presses in a row are the same as one, so the text of a night cannot grow without end.
+        night.moves = move === 'P' && old.moves.endsWith('PP') ? old.moves.slice(0, -1) : old.moves + move;
+        // The pocket is no move of its own: a rewind after it takes back the last thing that was put down.
+        if (kind !== 'P') night.before = keep(old, KEEP);
+        if (kind === 'P') {
+            if (old.pocket) [night.hand, night.pocket] = [old.pocket, old.hand];
+            else { night.pocket = old.hand; night.hand = old.next; night.next = drawn(night); night.drawn += 1; }
+            return { night, story: [{ kind: 'pocket' }] };
+        }
+        if (kind === 'F') { end(night, story, true); return { night, story }; }
+        if (kind === 'M') {
+            const what = old.cells[place];
+            if (!old.meteor || !what) return null;
+            night.meteor -= 1;
+            story.push({ kind: 'meteor', at: place, what });
+            // A rabbit is never hurt. It gets a fright and hides in its burrow.
+            if (what === 'rabbit') { sleep(night, [place], story); settle(night, story); } else night.cells[place] = '';
+            end(night, story);
+            return { night, story };
+        }
+        if (old.cells[place] !== '') return null;
+        let what = old.hand;
+        if (what === 'moonbeam') { what = beam(night, place); story.push({ kind: 'beam', at: place, what }); }
+        night.cells[place] = what;
+        night.turn += 1;
+        if (what === 'rabbit') { night.born += 1; night.ages[place] = night.born; }
+        // Only a sprout pays when it is put down. All else pays when it grows, and at sunrise.
+        const points = what === 'sprout' ? WORTH.sprout : 0;
+        story.push({ kind: 'put', at: place, what, points });
+        night.score += points;
+        if (what !== 'rabbit') grow(night, place, story);
+        hop(night, story);
+        night.hand = old.next; night.next = drawn(night); night.drawn += 1;
+        end(night, story);
+        return { night, story };
+    }
+
+    /** What the thing in the hand would grow into on place i, or ''. A rabbit on a place with no way out is a burrow, and may be the third one. */
+    function hint(night, i) {
+        if (night.over || night.cells[i] !== '') return '';
+        const trial = copy(night);
+        if (night.hand === 'rabbit') {
+            if (near(night.cells, i).some((j) => night.cells[j] === '' || night.cells[j] === 'rabbit')) return '';
+            trial.cells[i] = 'burrow';
+        } else trial.cells[i] = night.hand === 'moonbeam' ? beam(night, i) : night.hand;
+        const story = [];
+        grow(trial, i, story);
+        return story.length ? story[story.length - 1].next : '';
+    }
+
+    const split = (moves) => moves.match(/M[0-9a-z]|[PUF0-9a-z]/g) || [];
+    /** Plays a whole night again. Gives null when one move is not allowed. */
+    function again({ seed, shape, first, moves }) {
+        let night = begin({ seed, shape, first });
+        const all = split(String(moves));
+        if (all.join('') !== String(moves)) return null;
+        for (const move of all) { const done = play(night, move); if (!done) return null; night = done.night; }
+        return night;
+    }
+    return { NIGHT, FIRST, isFull, PLANTS, RABBITS, GROWS, WORTH, SHAPES, WISHES, PLACES, WIDE, LENGTH, BAG, canRewind, begin, play, hint, beam, again, split, near, group, chance };
+}
+
+return { moonEngine };
+})();
+return module0; })();
+const words = (() => { const module0 = (() => {
+// Every word that a player reads about the moon. Pure: no page, no clock, no import. Used in the browser and on the server.
+// The voice is a calm moon keeper with dry humor: short sentences, plain words, nobody gets hurt.
+// {thing} is filled in with a small letter, {Thing} at the start of a sentence with a big one.
+
+/** What each thing is called. All of them take "a". */
+const THINGS = {
+    sprout: { label: 'sprout', plural: 'sprouts' },
+    flower: { label: 'flower', plural: 'flowers' },
+    bush: { label: 'bush', plural: 'bushes' },
+    tree: { label: 'tree', plural: 'trees' },
+    treehouse: { label: 'treehouse', plural: 'treehouses' },
+    windmill: { label: 'windmill', plural: 'windmills' },
+    lighthouse: { label: 'lighthouse', plural: 'lighthouses' },
+    sun: { label: 'little sun', plural: 'little suns' },
+    rabbit: { label: 'rabbit', plural: 'rabbits' },
+    burrow: { label: 'burrow', plural: 'burrows' },
+    carrots: { label: 'carrot farm', plural: 'carrot farms' },
+    town: { label: 'rabbit town', plural: 'rabbit towns' },
+    rocket: { label: 'rabbit rocket', plural: 'rabbit rockets' },
+    moonbeam: { label: 'moonbeam', plural: 'moonbeams' },
+    meteor: { label: 'meteor', plural: 'meteors' },
+};
+
+const NEXT = { sprout: 'flower', flower: 'bush', bush: 'tree', tree: 'treehouse', treehouse: 'windmill', windmill: 'lighthouse', lighthouse: 'sun',
+    burrow: 'carrots', carrots: 'town', town: 'rocket' };
+const WANTS = {
+    sun: 'Nothing grows out of a sun. It is enough.',
+    rocket: 'It wants nothing more. It has a rocket.',
+    rabbit: 'It hops after every move. Shut it in and it goes to sleep.',
+    moonbeam: 'It becomes whatever grows best where it lands',
+    meteor: 'It takes one thing off the moon',
+};
+
+// ---- small helpers for text ----
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+/** The label of a thing, or the plural for any number but 1. */
+const nameOf = (name, count = 1) => (has(THINGS, name) ? THINGS[name][count === 1 ? 'label' : 'plural'] : '');
+const big = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+/** 12300 becomes 12,300. */
+const num = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const COUNTS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const count = (n) => COUNTS[n] || num(n);
+const ordinal = (n) => num(n) + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+/** Puts values into the {marks} of a text. A mark with a big first letter gives a big first letter. */
+const fill = (text, values = {}) => text.replace(/\{(\w+)\}/g, (_, mark) => {
+    const key = mark.charAt(0).toLowerCase() + mark.slice(1);
+    const value = typeof values[key] === 'number' ? count(values[key]) : String(values[key] === undefined ? '' : values[key]);
+    return mark === key ? value : big(value);
+});
+
+/** What the thing in the hand is good for: "3 bushes grow into a tree". */
+function wants(name) {
+    if (has(NEXT, name)) return `3 ${nameOf(name, 3)} grow into a ${nameOf(NEXT[name])}`;
+    return has(WANTS, name) ? WANTS[name] : '';
+}
+
+// ---- the coaching lines: each is said once to each player ----
+
+const COACH = {
+    start: 'Press the glowing place.',
+    chain: 'Three alike grow into something better. That was a chain.',
+    sprouts: 'Put sprouts side by side. Three of them grow.',
+    pocket: 'You have a pocket now. It keeps one thing for later, and it is free.',
+    wish: 'The moon has a wish. Grant it, and it gives you something useful.',
+    tools: 'A meteor clears one place. Rewind takes your last move back.',
+    rabbit: 'A rabbit. It hops after every move. Shut it in and it goes to sleep.',
+    burrow: 'The rabbit is asleep in its burrow. Three burrows that touch become a carrot farm.',
+    moonbeam: 'A moonbeam. It becomes whatever grows best where it lands.',
+    nearlyFull: 'Not much room left. A meteor clears one place.',
+    late: 'Sunrise in 20 moves. Then all that stands on the moon pays once more.',
+};
+
+// ---- the lines for what just happened ----
+
+const LINES = {
+    // The first one of its kind that this player has ever grown.
+    first_flower: ['A flower. It took three sprouts, and none of them complained.'],
+    first_bush: ['A bush. Nine sprouts went in there. You would not know it.'],
+    first_tree: ['A tree. It took 27 sprouts and gives the first shade on the moon.'],
+    first_treehouse: ['A treehouse, from 81 sprouts. Somebody has already moved in.'],
+    first_windmill: ['A windmill! It took 243 sprouts. There is no wind. We do not mention it.'],
+    first_lighthouse: ['A lighthouse, from 729 sprouts. No ship has hit the moon since.'],
+    first_sun: ['A little sun, from 2,187 sprouts. Please do not tell the big one.'],
+    first_carrots: ['A carrot farm. Three sleeping rabbits had the same dream.'],
+    first_town: ['A rabbit town. It has a mayor, a baker and far too many cousins.'],
+    first_rocket: ['A rabbit rocket. I asked where they are going. They said "up".'],
+
+    // Every time after that.
+    flower: [
+        'A flower. Nobody has told it that there is no rain here.',
+        'A flower. The bees have been informed.',
+        'Another flower. The moon begins to look like somebody lives here.',
+        'A flower. It opened slowly, so as not to startle anyone.',
+        'Three sprouts for one flower. The sprouts call that a promotion.',
+        'A flower. It is looking at the Earth. They all do that.',
+        'One more flower. I have stopped giving them names. Except Gerald.',
+        'A flower. It smells of nothing, but with great care.',
+        'A flower. It was a bud for almost a whole second.',
+        'A flower. It asked me for a vase. I have questions.',
+        'A flower. It is waiting for the sun. So am I.',
+        'A flower. Small, but it has a whole moon to be small on.',
+    ],
+    bush: [
+        'A bush. Something in it rustled. It was the bush.',
+        'A bush, round and pleased with itself.',
+        'Three flowers went in, one bush came out. I ask no questions.',
+        'A bush. It wanted to be a hedge, but there is only one of it.',
+        'A bush. I offered to trim it. It declined.',
+        'Another bush. It leans a little to the left. So do I.',
+        'A bush. An excellent place to hide, if you are a smaller bush.',
+        'A bush. It misses being three flowers, but it has more time now.',
+    ],
+    tree: [
+        'A tree. A leaf takes a week to fall here. I have cleared my calendar.',
+        'A tree. I counted the rings. It is four minutes old.',
+        'A tree. It is taller than me. We do not discuss it.',
+        'A tree. Where three of them stand, a carpenter appears.',
+        'A tree. Somewhere on Earth a bird feels left out.',
+        'Another tree. The dark was getting a bit bright anyway.',
+        'A tree. It has never seen a dog, and it is very relaxed.',
+    ],
+    treehouse: [
+        'A treehouse. The light is on. I did not put in a light.',
+        'A treehouse. The ladder ends one step too early.',
+        'Another treehouse. Now they have neighbors, and opinions.',
+        'A treehouse. Somebody in there is learning the trumpet.',
+        'A treehouse. The view is mostly night.',
+        'A treehouse. The rent is one acorn. There are no acorns.',
+    ],
+    windmill: [
+        'A windmill. It turns when nobody looks. I looked.',
+        'Another windmill. They wave at each other all night.',
+        'A windmill. It makes flour, and the sound of an old chair.',
+        'A windmill. The wind is expected any century now.',
+    ],
+    lighthouse: [
+        'Another lighthouse. They wink at each other. I look away.',
+        'A lighthouse. The keeper has asked me about the sea.',
+        'A lighthouse. Still no ships. That is how well it works.',
+    ],
+    sun: [
+        'A little sun. I will need a hat.',
+        'A little sun. It asked where its switch is. There is no switch.',
+        'Another little sun. The night would like a word with you.',
+    ],
+    carrots: [
+        'A carrot farm. Nobody ever sees the rabbits work.',
+        'A carrot farm. The carrots know which way is down. Good for them.',
+        'Another carrot farm. This is an industry now.',
+        'A carrot farm. The rabbits count the carrots each night. It is always fewer.',
+        'A carrot farm. It smells of earth. The other Earth is flattered.',
+        'A carrot farm. The scarecrow is a rabbit with its arms out.',
+    ],
+    town: [
+        'A rabbit town. All the streets lead to the carrots.',
+        'A rabbit town. Population: twelve when I began to count.',
+        'Another rabbit town. The two mayors are not speaking.',
+    ],
+    rocket: [
+        'A rabbit rocket. It runs on carrots and belief.',
+        'A rabbit rocket. The countdown began at two. Rabbits cannot wait.',
+        'Another rabbit rocket. The first one forgot the sandwiches.',
+    ],
+
+    // Chains: {n} is the number of steps, {thing} is what came out at the end.
+    chain2: [
+        'One thing led to another. The second step pays double.',
+        'A chain of two. You meant to do that, of course.',
+        'It grew, and then it grew again. The second one pays double.',
+        'Two steps from one press. The moon raised a crater.',
+        'A chain of two. The {thing} says it was all its own idea.',
+        'It did not stop where I thought it would. Now it is a {thing}.',
+        'Two for the price of one press. I will not tell the accountant.',
+    ],
+    chain3: [
+        'A chain of three. I had to sit down.',
+        'Three steps from one press. Somebody has been planning.',
+        'A chain of three. I wrote it in the big book.',
+        'Three steps, and there stands a {thing}. The last step pays three times.',
+        'A chain of three. Even the craters looked up.',
+        'Three steps from one press. I only blinked.',
+    ],
+    chain4: [
+        'A chain of {n}. I have never had to count that far before breakfast.',
+        '{N} steps from one press. They saw that on Earth.',
+        'A chain of {n}. The big book has no line for this. I drew one.',
+        'A chain of {n}. Please warn me next time.',
+        '{N} steps, and a {thing} at the end. I take my hat off. It floats away.',
+        'A chain of {n}. The rabbits have started to clap.',
+    ],
+    // Four or more in one growth: {n} is how many.
+    four: [
+        '{N} at once. That pays double.',
+        '{N} in one press. You waited, and waiting pays double.',
+        '{N} went in, one {thing} came out. It pays double and feels crowded.',
+        '{N} at once pays double. The moon admires patience. It has a lot of it.',
+        'Three would have done it. You brought {n}. That pays double.',
+        '{N} together. Double points, and one {thing} with a big family.',
+    ],
+
+    rabbit: [
+        'A rabbit. It has somewhere to be. It does not know where.',
+        'A rabbit. It sat down, and then thought better of it.',
+        'One rabbit. For now.',
+        'A rabbit. It is looking for the place you need most.',
+        'A rabbit. It asked for a map and ate it.',
+        'A rabbit. It says it is just passing through. They all say that.',
+        'A rabbit. Close every way out and it calls that a bedroom.',
+        'A rabbit. It thumped twice on the moon. The moon did not answer.',
+        'A rabbit. It has a favorite place. It is always the next one.',
+    ],
+    // Three or more of them are awake: {n} is how many.
+    rabbits: [
+        '{N} rabbits, all of them on their way to somewhere.',
+        '{N} rabbits awake. I sleep with one eye open, too.',
+        '{N} rabbits. It is a parade without a street.',
+        '{N} rabbits and no plan.',
+        '{N} rabbits. They have formed a committee.',
+        '{N} rabbits. I count the ears and divide by two.',
+        '{N} rabbits awake. Each of them says that it is not tired.',
+    ],
+    sleep: [
+        'The rabbit is asleep. It put up a fight of about one second.',
+        'A rabbit has gone to bed. No story was needed.',
+        'The rabbit is asleep. One ear is still on duty.',
+        'The rabbit is asleep. Now we all whisper.',
+        'The rabbit had nowhere to go, so it went to sleep. Very sensible.',
+        'A rabbit is asleep. It dreams that it is a larger rabbit.',
+        'Good night, rabbit. It is always night here, but still.',
+        'The rabbit sleeps. Its feet are still hopping.',
+    ],
+    sleepMany: [
+        '{N} rabbits asleep at once. You should run a school.',
+        '{N} rabbits in bed. One of them snores. I have a suspect.',
+        '{N} rabbits asleep. Counting them made me a little sleepy too.',
+    ],
+
+    meteor: [
+        'The meteor took the {thing}. It was very punctual.',
+        'One {thing} less, one place more.',
+        'That was the {thing}. The ground is still warm.',
+        'A small meteor for a small problem. The {thing} is gone.',
+        'The {thing} is now a nice flat place.',
+        'The meteor says sorry about the {thing}. It is not very sorry.',
+    ],
+    meteorRabbit: [
+        'The meteor missed. The rabbit went home and pulled the door shut.',
+        'Nobody was hurt. The rabbit has gone to bed to think about it.',
+        'The rabbit heard it coming and is now underground. All is well.',
+        'The rabbit is fine. It has decided that today is over.',
+    ],
+    meteorBurrow: ['The burrow is gone. The rabbit had left through the back door.'],
+    meteorCarrots: ['The carrot farm is gone. The rabbits ate the evidence.'],
+    meteorTown: ['The town had moved out in good time. The mayor went first.'],
+    meteorRocket: ['The rocket left one second earlier. Everybody waved.'],
+
+    back: [
+        'One move back. I saw nothing.',
+        'That never happened. I was here, and it did not.',
+        'One step back in time. Everybody is a little dizzy.',
+        'As you were. Everybody, as you were.',
+        'Undone. The moon is very good at keeping secrets.',
+        'Back we go. I have read this page before.',
+    ],
+    beam: [
+        'The moonbeam is a {thing} now. It could have been anything.',
+        'The moonbeam looked around and settled for a {thing}.',
+        'A moment ago it was light. Now it is a {thing} and has responsibilities.',
+        'The moonbeam thought it over and became a {thing}.',
+        'A {thing} made of pure moonlight. It will deny that.',
+        'The moonbeam turned into a {thing}. It wanted to fit in.',
+    ],
+    // {gift} is "a meteor" or "a rewind".
+    wish: [
+        'Wish granted. The moon says thank you with {gift}.',
+        'That was the wish. Here is {gift}. Do not drop it.',
+        'The moon got its wish. You get {gift}. I get to watch.',
+        'Wish granted, and {gift} for you. The moon already has a new wish.',
+        '{Gift}, from the moon, with love. It is not good with cards.',
+        'The moon is pleased, and it sends {gift}. Its face never changes.',
+    ],
+
+    // Little room: {places} is "Two places" or "One place".
+    nearlyFull: [
+        '{Places} left. The moon is holding its breath.',
+        'The moon is nearly full. Not that kind of full moon.',
+        '{Places} left. It is getting cozy up here.',
+        '{Places} left. Even the rabbits have noticed.',
+        '{Places} left. This would be a good time for a good idea.',
+        '{Places} left. I have moved my chair to the edge.',
+    ],
+    noRoomMeteor: ['No place left. Press Meteor, then the thing you like least.'],
+    noRoomRewind: ['No place left. Rewind takes your last move back.'],
+
+    left20: ['Sunrise in 20 moves. All that stands then pays once more.', '20 moves to sunrise. The sky is looking for its blue shirt.'],
+    left10: ['10 moves to sunrise. The first birds are warming up, far below.', '10 moves left. Finish what you can. Forgive the rest.'],
+    left1: ['The last move of the night. No pressure. A little pressure.', 'One move left. Make it a nice one.'],
+
+    sunrise: [
+        'Sunrise. Put the tools down and look at what you made.',
+        'Sunrise. Nobody has slept except the rabbits.',
+        'Sunrise. The flowers act as if they had done it alone.',
+        'Here is the sun. The big one. It is not here to compete.',
+        'Sunrise. I have kept this moon for ages, and it never looked like this.',
+        'Sunrise. That was the night, and this is your moon.',
+    ],
+    full: [
+        'The moon is full. I am standing on one foot.',
+        'The moon is full. It could not manage one more sprout.',
+        'No place left. That is also a way to be finished.',
+        'The moon is full. The astronomers will be confused.',
+        'The moon is full. Nobody can say you left gaps.',
+        'The moon is full, and I have lost my chair somewhere in there.',
+    ],
+    stopped: ['You called it a night. The moon agrees.', 'Enough for one night. The moon will keep.'],
+
+    // Before the first move of a night, and when the player comes back to a night that is not finished.
+    start: [
+        'A new moon, hardly used. Put the {thing} anywhere you like.',
+        'Good evening. You have a {thing}, and I have a moon.',
+        'A new moon. The last one was lovely. This one does not know that.',
+        'Here is a moon. It is a bit bare. That is where you come in.',
+        'A new moon. I have swept it. You may begin.',
+        'Good evening. The sun is not up, the kettle is on, the moon is yours.',
+    ],
+    resume: [
+        'Welcome back. Nothing has moved. I watched.',
+        'There you are. I kept your place on the moon.',
+        'Welcome back. The rabbits say they did not touch anything.',
+    ],
+
+    // Nothing grew. The thing stands alone, or beside one of its kind. Late in the night the short ones do most of the work.
+    aloneShort: ['A {thing}.', 'One {thing}, over there.', 'A {thing}. Noted.', 'Hello, {thing}.', 'One {thing}. Good place.', 'A {thing}. Fine by me.'],
+    pairShort: ['Two {things}. One more.', 'Two {things} that touch.', 'One more {thing} there, and they grow.', 'That makes two {things}.', 'Two {things}. You see where this goes.', 'Two {things}. Getting warm.'],
+    alone: [
+        'A {thing}, by itself. It says it likes the quiet.',
+        'A {thing}. It will want company.',
+        'One {thing}. It takes three to make a difference.',
+        'The {thing} has unpacked.',
+        'A {thing}, very alone and very brave about it.',
+        'A {thing}. It is keeping the places beside it free for friends.',
+        'The {thing} is settling in. It asked where the others are.',
+        'A {thing} with a view. All the places here have a view.',
+    ],
+    pair: [
+        'Two {things}, side by side. One more and they grow.',
+        'Two {things}. They are looking at the place beside them. Hint.',
+        'Two {things} that touch. A third would settle it.',
+        'Two {things}, waiting. They are good at it. I am not.',
+        'Two {things}. They have an idea, but it takes three.',
+        'Two {things} have met. It is going well.',
+        'Two {things}. So close to being something else.',
+    ],
+    pocket: ['In the pocket. It is dark in there, but dry.', 'Into the pocket. That costs nothing. I checked.', 'Kept for later. The pocket has a button, so it is safe.'],
+    // The pocket held something already.
+    swap: ['Changed over. The pocket does not mind what it holds.', 'One in, one out. The pocket keeps no records.', 'Swapped. They passed each other without a word.', 'The other one, then. It was getting dark in there.'],
+    pocketEmpty: ['The pocket is empty. Press it to keep a thing for later.'],
+    pickMeteor: ['Press the thing to remove.'],
+    taken: ['Something stands there already. It was here first.', 'That place is taken, and it will not move over.', 'No room there. Try a free place.'],
+};
+
+/**
+ * One line for a key of LINES, chosen by the move number. `said` holds the lines of the last moves, the newest at the end:
+ * none of them comes again while there is another one, and never the one that stands there now.
+ * `only`: there is just one of the thing on the moon, so no line may begin with "Another". Without it no line says "One rabbit.".
+ */
+function say(key, n = 0, values = {}, said = [], only = false) {
+    const all = (has(LINES, key) ? LINES[key] : []).filter((text) => !(only ? /^(Another|One more) / : /^One rabbit\./).test(text));
+    if (!all.length) return '';
+    const at = Math.abs(Math.floor(n)) % all.length;
+    const texts = all.map((_, i) => fill(all[(at + i) % all.length], values));
+    // The one that was said longest ago, or never. The first word does not count: it is often only a number.
+    const rest = (text) => text.slice(text.indexOf(' '));
+    const before = said.map(rest);
+    const when = (text) => before.lastIndexOf(rest(text));
+    return texts.reduce((best, text) => (when(text) < when(best) ? text : best));
+}
+
+const placesText = (n) => `${count(n)} ${n === 1 ? 'place' : 'places'}`;
+/** Do both of the places touch, on the board of 6 by 6? */
+const touch = (a, b) => (Math.abs(a - b) === 6) || (Math.abs(a - b) === 1 && Math.floor(a / 6) === Math.floor(b / 6));
+
+/**
+ * The one line over the moon after a move. `night` and `story` come from E.play().
+ * more.found: the names that this player has grown before. more.taught: the keys of COACH that were said before (both as lists).
+ * more.said: the lines of the last 40 moves or so, the newest at the end, so that no joke comes twice in a short time.
+ * Gives { key, text, taught }: `taught` is the key of COACH that was used now, or ''. Keep it, so that it is said only once.
+ */
+function lineFor(night, story, { found = [], taught = [], said = [] } = {}) {
+    const n = night.moves.length;
+    const all = (kind) => story.filter((one) => one.kind === kind);
+    const line = (key, values) => ({ key, text: say(key, n, values, said), taught: '' });
+    const coach = (key) => ({ key: `coach_${key}`, text: COACH[key], taught: key });
+    const fresh = (key) => !taught.includes(key);
+    const free = night.cells.filter((what) => what === '').length;
+    const left = night.length - night.turn;
+    const [over] = all('over');
+    if (over) return line(over.why === 'full' && /F$/.test(night.moves) ? 'stopped' : over.why);
+
+    const grown = all('grow');
+    if (!n) return night.first ? coach('start') : line('start', { thing: nameOf(night.hand) });
+    if (!free && night.meteor) return line('noRoomMeteor');
+    if (!free) return line('noRoomRewind');
+    // The lessons, each at the moment when it is of use. At most one comes in a move, the next one waits.
+    if (night.first && grown.some((one) => one.chain > 1) && fresh('chain')) return coach('chain');
+    if (night.first && night.turn > 1 && fresh('sprouts') && !grown.length) return coach('sprouts');
+    if (night.hand === 'rabbit' && fresh('rabbit')) return coach('rabbit');
+    if (night.hand === 'moonbeam' && fresh('moonbeam')) return coach('moonbeam');
+    if (free <= 4 && night.meteor && fresh('nearlyFull')) return coach('nearlyFull');
+
+    // The best news first: a new thing, the sky, a wish, a chain, four at once.
+    const news = grown.filter((one) => !found.includes(one.next)).pop();
+    if (news) return line(`first_${news.next}`);
+    if (all('sleep').length && fresh('burrow')) return coach('burrow');
+    const moved = all('put').length > 0;
+    if (moved && left === 20) return fresh('late') ? coach('late') : line('left20');
+    if (moved && (left === 10 || left === 1)) return line(`left${left}`);
+    const [wish] = all('wish');
+    if (wish) return line('wish', { gift: `a ${wish.gift}` });
+    const deep = grown.reduce((most, one) => (one.chain > most.chain ? one : most), { chain: 0 });
+    if (deep.chain > 1) return line(`chain${Math.min(4, deep.chain)}`, { n: deep.chain, thing: nameOf(deep.next) });
+
+    if (moved && !grown.length) {
+        if (night.turn >= 4 && fresh('pocket')) return coach('pocket');
+        if (night.turn >= 6 && fresh('wish')) return coach('wish');
+        if (night.turn >= 10 && fresh('tools')) return coach('tools');
+    }
+    const large = grown.filter((one) => one.size > 3).pop();
+    if (large) return line('four', { n: large.size, thing: nameOf(large.next) });
+    if (grown.length) {
+        const { next } = grown[grown.length - 1];
+        const only = night.cells.filter((what) => what === next).length < 2;
+        return { key: next, text: say(next, n, {}, said, only), taught: '' };
+    }
+
+    const [meteor] = all('meteor');
+    if (meteor) {
+        const own = `meteor${big(meteor.what)}`;
+        return line(has(LINES, own) ? own : 'meteor', { thing: nameOf(meteor.what) });
+    }
+    if (all('back').length) return line('back');
+    if (all('pocket').length) return line(/P.*P$/.test(night.moves) ? 'swap' : 'pocket');
+    const asleep = all('sleep').length;
+    if (asleep) return line(asleep > 1 ? 'sleepMany' : 'sleep', { n: asleep });
+    if (free <= 2 || (free <= 4 && n % 2)) return line('nearlyFull', { places: placesText(free) });
+    const [beam] = all('beam');
+    if (beam) return line('beam', { thing: nameOf(beam.what) });
+    const [put] = all('put');
+    if (!put) return { key: '', text: said[said.length - 1] || '', taught: '' };
+    if (put.what === 'rabbit') {
+        const awake = night.cells.filter((what) => what === 'rabbit').length;
+        return awake > 2 && n % 2 ? line('rabbits', { n: awake }) : { key: 'rabbit', text: say('rabbit', n, {}, said, awake === 1), taught: '' };
+    }
+    const pair = night.cells.some((what, at) => what === put.what && touch(at, put.at));
+    const short = night.turn > 20 && n % 3 ? 'Short' : '';
+    return line((pair ? 'pair' : 'alone') + short, { thing: nameOf(put.what), things: nameOf(put.what, 2) });
+}
+
+// ---- wishes and gifts ----
+
+/** What a wish gives: `gives` stands in a sentence, `label` on a button, `does` says what it is for. */
+const GIFTS = {
+    meteor: { label: 'Meteor', gives: 'a meteor', does: 'A meteor takes one thing off the moon.' },
+    rewind: { label: 'Rewind', gives: 'a rewind', does: 'A rewind takes your last move back.' },
+};
+const TIMES = ['', 'once', 'twice'];
+const times = (n) => TIMES[n] || `${count(n)} times`;
+
+/** The wish in one sentence: "Grow 2 bushes." */
+function wishText({ kind, what, need }) {
+    if (kind === 'grow') return need === 1 ? `Grow a ${nameOf(what)}.` : `Grow ${need} ${nameOf(what, need)}.`;
+    if (kind === 'asleep') return need === 1 ? 'Get a rabbit to sleep.' : `Get ${need} rabbits to sleep.`;
+    if (kind === 'four') return need === 1 ? 'Grow four or more at once.' : `Grow four or more at once, ${times(need)}.`;
+    if (kind === 'chain') return `Grow ${count(need)} steps with one press.`;
+    return '';
+}
+/** "1 of 2, for a meteor" */
+const wishProgress = ({ have, need, gift }) => `${Math.min(have, need)} of ${need}, for ${GIFTS[gift].gives}`;
+
+// ---- the name of a moon ----
+
+const ADJECTIVES = ['Quiet', 'Lopsided', 'Very Loud', 'Sleepy', 'Cozy', 'Slightly Crooked', 'Polite', 'Stubborn', 'Patient', 'Wobbly',
+    'Proud', 'Shy', 'Cheerful', 'Curious', 'Unhurried', 'Crumpled', 'Hopeful', 'Dusty', 'Gentle', 'Humming',
+    'Fairly Tall', 'Modest', 'Borrowed', 'Absent-Minded', 'Surprised', 'Thoughtful', 'Well-Fed', 'Ticklish', 'Homemade', 'Brave',
+    'Soft-Spoken', 'Mostly Round', 'Unfinished', 'Dapper', 'Whispering', 'Late', 'Barefoot', 'Tidy', 'Secondhand', 'Almost Famous'];
+const MOONS = { sun: 'Sunshine', rabbit: 'Rabbit', burrow: 'Rabbit', carrots: 'Carrot', town: 'Rabbit Town', rocket: 'Rocket' };
+
+/** "Quiet Windmill Moon". The same seed always gives the same adjective, here and on the server. */
+function moonName(seed, best) {
+    let h = (Math.floor(Number(seed) || 0) ^ 0x4D4F4F4E) >>> 0; // mixed well, so that seeds side by side get different words
+    h = Math.imul(h ^ (h >>> 16), 0x21F0AAAD); h = Math.imul(h ^ (h >>> 15), 0x735A2D97); h = (h ^ (h >>> 15)) >>> 0;
+    const thing = has(MOONS, best) ? MOONS[best] : has(THINGS, best) ? big(nameOf(best)) : 'Little';
+    return `${ADJECTIVES[h % ADJECTIVES.length]} ${thing} Moon`;
+}
+
+// ---- the four shapes ----
+
+const SHAPES = {
+    full: { label: 'Full moon', words: 'Round and roomy. A good moon to begin with.' },
+    ring: { label: 'Ring', words: 'A moon with a hole in it. Nobody will say who did that.' },
+    crescent: { label: 'Crescent', words: 'Half the moon is out tonight. Things get narrow.' },
+    twins: { label: 'Twins', words: 'Two small moons that hold hands. All traffic goes through the middle.' },
+};
+const MOON_KINDS = {
+    own: { label: 'A moon of your own', words: 'A new one each time. Nobody else has grown it.' },
+    tonight: { label: 'Tonight\'s moon', words: 'The same moon for everybody, until midnight in Denver. Your best try counts.' },
+};
+
+// ---- the tools, the settings and the sky ----
+
+const TOOLS = {
+    hand: { label: 'In your hand' },
+    next: { label: 'Next' },
+    pocket: { label: 'Pocket', tip: 'Keep one thing for later. It costs no move.' },
+    meteor: { label: 'Meteor', tip: GIFTS.meteor.does },
+    rewind: { label: 'Rewind', tip: GIFTS.rewind.does },
+    wish: { label: 'The moon wishes' },
+};
+const SETTINGS = {
+    title: 'Settings',
+    sound: { label: 'Sound', tip: 'Quiet tones. A chain climbs a scale.' },
+    calm: { label: 'Less movement', tip: 'Things appear without moving. Rabbits too, somehow.' },
+    end: { label: 'End this night now', tip: 'What stands on the moon pays once more, and you get your name in the sky.' },
+};
+const sunriseText = (left) => (left > 0 ? `Sunrise in ${num(left)} ${left === 1 ? 'move' : 'moves'}` : 'Sunrise');
+/** "New: windmill", for one move, on the card of the hand. */
+const newText = (name) => `New: ${nameOf(name)}`;
+/** What a screen reader says for a place: "Row 2, place 3, free. Would grow into a flower." */
+function spoken(at, what, hint = '') {
+    const place = `Row ${Math.floor(at / 6) + 1}, place ${(at % 6) + 1}`;
+    if (what) return `${place}, ${nameOf(what)}.`;
+    return `${place}, free.${hint ? ` Would grow into a ${nameOf(hint)}.` : ''}`;
+}
+
+// ---- the place in the sky ----
+
+/** "4th of 31 moons" */
+const placeText = (rank, of) => (of === 1 ? 'The first moon in the sky' : `${ordinal(rank)} of ${num(of)} moons`);
+/** A few dry words about that place. */
+function placeLine(rank, of) {
+    if (of <= 1) return 'The only moon so far. That makes it the best one.';
+    if (rank === 1) return 'The highest moon of all. Please mind the airplanes.';
+    if (rank <= 3) return 'So high up that it is a bit cold.';
+    if (rank <= of / 4) return 'High up, with a very good view of the others.';
+    if (rank <= of / 2) return 'A good place. People can see it without a telescope.';
+    if (rank < of) return 'A calm corner of the sky. No traffic at all.';
+    return 'Somebody has to hold up all the others.';
+}
+/** The next goal under the score: { mine: true, score } is the best of the player, { name, score } is the next moon in the sky. */
+function goalText(goal) {
+    if (!goal) return 'No moon is above this one.';
+    return goal.mine ? `Your best is ${num(goal.score)}` : `${goal.name} has ${num(goal.score)}`;
+}
+
+// ---- the end of a night ----
+
+const END = {
+    sunrise: 'Sunrise.',
+    full: 'The moon is full.',
+    stopped: 'You called it a night.',
+    grew: 'What you grew',
+    stands: 'What still stands',
+    total: 'Points',
+    best: 'A new best.',
+    notBest: 'Your best is {score}.',
+    bestThing: 'The best thing on it',
+    again: 'Grow another moon',
+    sky: 'See it in the sky',
+    tonight: 'Tonight\'s moon',
+};
+/** On the button for a new night, if a night is still running. */
+const LEAVE = { title: 'Leave this moon?', words: 'It is not finished. A new moon takes its place, and this one floats off.', yes: 'Start a new moon', no: 'Keep growing' };
+
+const SAVE = {
+    saving: 'Your moon is on its way up.',
+    saved: 'Your moon hangs in the sky.',
+    failed: 'The sky did not answer, so your moon is not saved yet. It is safe here.',
+    signedOut: 'You are signed out, so your moon is not saved yet. Sign in, then press Save again.',
+    refused: 'The sky counted this night again and got another result. It was not saved. That should not happen, and it is not your fault.',
+    again: 'Save again',
+};
+
+/** Lists with nothing in them, pages that wait, and pages that failed. */
+const EMPTY = {
+    tonight: { title: 'No moons yet tonight', words: 'The sky is all yours.', button: 'Grow tonight\'s moon' },
+    all: { title: 'The sky is empty', words: 'Very tidy, but a bit dark. Somebody should do something.', button: 'Grow the first moon' },
+    mine: { title: 'None of these are yours yet', words: 'One night is enough to change that.', button: 'Grow a moon' },
+    notes: { title: 'Nobody has written anything yet', words: 'The pen is on the table.' },
+    charts: { title: 'Nothing to count yet', words: 'One finished night makes a dot. Two make a line.' },
+    moon: { title: 'There is no moon at this address', words: 'It may have been a balloon.', button: 'Back to the sky' },
+    loading: { title: 'Looking up', words: 'One moment. The sky is large.' },
+    failed: { title: 'A cloud got in the way', words: 'The sky could not be read. Your moons are still up there.', button: 'Look again' },
+};
+
+const GUEST_BOOK = {
+    title: 'Guest book',
+    label: 'Leave a note',
+    hint: 'What would you say to the person who grew this?',
+    button: 'Leave the note',
+    thanks: 'Your note is in the book. The moon has read it twice.',
+    failed: 'The note was not saved. It is still in the field, so press the button again.',
+    blank: 'The note is empty. Even one word is fine.',
+    max: 200,
+};
+const lettersLeft = (text) => { const n = GUEST_BOOK.max - String(text || '').length; return n >= 0 ? `${n} letters left` : `${-n} letters too many`; };
+const notesText = (n) => (n === 1 ? '1 note' : `${num(n)} notes`);
+
+// ---- the almanac: 13 things to find ----
+
+/** title, how to get it, and one sentence that is of no use at all. */
+const ALMANAC = {
+    sprout: { title: 'Sprout', how: 'It comes to your hand by itself.', funny: 'It thinks the moon was built for it. Nobody has the heart to say anything.' },
+    flower: { title: 'Flower', how: '3 sprouts that touch.', funny: 'It opens at night. It has not been given another choice.' },
+    bush: { title: 'Bush', how: '3 flowers that touch.', funny: 'Three flowers that agreed to share one coat.' },
+    tree: { title: 'Tree', how: '3 bushes that touch.', funny: 'It has excellent posture. There is very little gravity to argue with.' },
+    treehouse: { title: 'Treehouse', how: '3 trees that touch.', funny: 'There is a sign on the door. It says: no meteors.' },
+    windmill: { title: 'Windmill', how: '3 treehouses that touch.', funny: 'There is no wind on the moon. The windmill has been told, twice.' },
+    lighthouse: { title: 'Lighthouse', how: '3 windmills that touch.', funny: 'In all these years it has not lost one ship. It is quite smug about that.' },
+    sun: { title: 'Little sun', how: '3 lighthouses that touch.', funny: 'It rises when it likes and goes to bed at eight.' },
+    burrow: { title: 'Burrow', how: 'A rabbit with no free place beside it.', funny: 'One bedroom, no window, and a very small sign: do not disturb.' },
+    carrots: { title: 'Carrot farm', how: '3 burrows that touch.', funny: 'The rabbits say they grow the carrots for other people. There are no other people.' },
+    town: { title: 'Rabbit town', how: '3 carrot farms that touch.', funny: 'It has one shop. It sells carrots. The queue is wonderful.' },
+    rocket: { title: 'Rabbit rocket', how: '3 rabbit towns that touch.', funny: 'The safety talk is one word long, and the word is "hop".' },
+    moonbeam: { title: 'Moonbeam', how: 'Put a moonbeam on the moon.', funny: 'It can be anything it wants. Mostly it wants to be like its neighbors.' },
+};
+/** The order on the page: the plants, the rabbits, the moonbeam. */
+const TO_FIND = Object.keys(ALMANAC);
+const ALMANAC_PAGE = {
+    title: 'Almanac',
+    plants: 'Things that grow',
+    rabbits: 'Things that rabbits do',
+    hidden: { title: '?', words: 'Not found yet. I could tell you, but then I would have to hide something else.' },
+    all: 'You found everything. I have nothing left to hide.',
+};
+const foundText = (n) => `${n} of ${TO_FIND.length} found.`;
+/** "You have grown 12 of them." A moonbeam is not grown, and a burrow is dug. */
+function grownText(name, n) {
+    if (name === 'moonbeam') return n === 1 ? 'You have caught 1.' : `You have caught ${num(n)}.`;
+    if (name === 'burrow') return n === 1 ? '1 rabbit has gone to bed on your moons.' : `${num(n)} rabbits have gone to bed on your moons.`;
+    return `You have grown ${num(n)}${n === 1 ? '' : ' of them'}.`;
+}
+
+return { THINGS, nameOf, num, ordinal, fill, wants, COACH, LINES, say, lineFor, GIFTS, wishText, wishProgress, ADJECTIVES, moonName, SHAPES, MOON_KINDS, TOOLS, SETTINGS, sunriseText, newText, spoken, placeText, placeLine, goalText, END, LEAVE, SAVE, EMPTY, GUEST_BOOK, lettersLeft, notesText, ALMANAC, TO_FIND, ALMANAC_PAGE, foundText, grownText };
+})();
+return module0; })();
+const SOUNDS = [["A sprout","a soft knock on wood",[{"kind":"put","at":0,"what":"sprout"}]],["A tree from the hand","the same knock, higher",[{"kind":"put","at":0,"what":"tree"}]],["A flower grows","a knock, then one bell",[{"kind":"put","at":0,"what":"sprout"},{"kind":"grow","next":"flower","chain":1,"size":3}]],["A windmill grows","the same bell, higher",[{"kind":"put","at":0,"what":"treehouse"},{"kind":"grow","next":"windmill","chain":1,"size":3}]],["A chain of three","the bells climb",[{"kind":"put","at":0,"what":"sprout"},{"kind":"grow","next":"flower","chain":1,"size":3},{"kind":"grow","next":"bush","chain":2,"size":3},{"kind":"grow","next":"tree","chain":3,"size":3}]],["A chain of five","they climb higher",[{"kind":"put","at":0,"what":"sprout"},{"kind":"grow","next":"flower","chain":1,"size":3},{"kind":"grow","next":"bush","chain":2,"size":3},{"kind":"grow","next":"tree","chain":3,"size":3},{"kind":"grow","next":"treehouse","chain":4,"size":3},{"kind":"grow","next":"windmill","chain":5,"size":3}]],["Four at once","a second bell on top",[{"kind":"put","at":0,"what":"sprout"},{"kind":"grow","next":"flower","chain":1,"size":4}]],["A moonbeam","light comes down, then a bell",[{"kind":"beam","what":"flower"},{"kind":"put","at":0,"what":"flower"},{"kind":"grow","next":"bush","chain":1,"size":3}]],["A rabbit","a small spring",[{"kind":"put","at":0,"what":"rabbit"}]],["Three rabbits hop","three springs, very quiet",[{"kind":"put","at":0,"what":"sprout"},{"kind":"hop"},{"kind":"hop"},{"kind":"hop"}]],["A rabbit goes to sleep","a yawn that falls",[{"kind":"put","at":0,"what":"sprout"},{"kind":"sleep"}]],["A carrot farm grows","a yawn, then wood",[{"kind":"put","at":0,"what":"sprout"},{"kind":"sleep"},{"kind":"grow","next":"carrots","chain":1,"size":3}]],["A meteor","a thud, and the ground sizzles",[{"kind":"meteor"}]],["A meteor frightens a rabbit","a thud, then a yawn",[{"kind":"meteor"},{"kind":"sleep"}]],["Rewind","notes played backwards",[{"kind":"back"}]],["Pocket","two knocks",[{"kind":"pocket"}]],["Wish granted","three high bells after the flower",[{"kind":"put","at":0,"what":"sprout"},{"kind":"grow","next":"flower","chain":1,"size":3},{"kind":"wish"}]],["The first lighthouse","a tune",[{"kind":"put","at":0,"what":"windmill"},{"kind":"grow","next":"lighthouse","chain":1,"size":3}]],["The first little sun","the longest tune",[{"kind":"put","at":0,"what":"lighthouse"},{"kind":"grow","next":"sun","chain":1,"size":3}]],["The first rabbit town","a tune on wood",[{"kind":"put","at":0,"what":"sprout"},{"kind":"sleep"},{"kind":"grow","next":"carrots","chain":1,"size":3},{"kind":"grow","next":"town","chain":2,"size":3}]],["The first rabbit rocket","it runs up and away",[{"kind":"put","at":0,"what":"sprout"},{"kind":"grow","next":"rocket","chain":1,"size":3}]],["Another lighthouse","no tune, one bell",[{"kind":"put","at":0,"what":"windmill"},{"kind":"grow","next":"lighthouse","chain":1,"size":3}],["flower","bush","tree","treehouse","windmill","lighthouse"]],["Sunrise","a warm chord that opens",[{"kind":"put","at":0,"what":"sprout"},{"kind":"over","why":"sunrise"}]],["The moon is full","two soft chords",[{"kind":"put","at":0,"what":"sprout"},{"kind":"over","why":"full"}]],["That place is taken","two low knocks",[{"kind":"no"}]],["The meteor waits","a breath",[{"kind":"pick"}]],["A new moon","three bells",[{"kind":"begin"}]]];
+const player = new Audio();
+let n = 0;
+const play = (story, found) => { const made = sound.tones(story, { sound: true, found }, n += 1); if (made) { player.src = made[0]; player.play(); } };
+const list = document.getElementById('list');
+const longest = 3.2; // seconds in the width of a picture
+for (const [title, hear, story, found] of SOUNDS) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.textContent = 'Play'; button.setAttribute('aria-label', 'Play: ' + title);
+    button.onclick = () => play(story, found);
+    const text = document.createElement('div');
+    const wave = sound.waveOf(sound.notesOf(story, found));
+    text.textContent = title;
+    text.appendChild(document.createElement('small')).textContent = hear + ', ' + (wave.length / 22050).toFixed(1) + ' s';
+    const picture = document.createElement('canvas');
+    [picture.width, picture.height] = [180, 20];
+    const pen = picture.getContext('2d');
+    pen.fillStyle = '#5CC98A';
+    const wide = longest * 22050 / 180;
+    for (let x = 0; x * wide < wave.length; x += 1) {
+        let top = 0;
+        for (let i = Math.floor(x * wide); i < Math.min(wave.length, (x + 1) * wide); i += 1) top = Math.max(top, Math.abs(wave[i]));
+        const high = Math.max(1, Math.round(top * 2 * 10));
+        pen.fillRect(x, 10 - high, 1, 2 * high - 1);
+    }
+    row.append(button, text, picture);
+    list.append(row);
+}
+// A night by a player who takes the best place that glows, one press each second.
+const night = document.getElementById('night');
+const said = document.getElementById('said');
+let timer = 0;
+night.onclick = () => {
+    if (timer) { clearInterval(timer); timer = 0; night.textContent = 'Play a night'; return; }
+    night.textContent = 'Stop';
+    const E = moonEngine();
+    let now = E.begin({ seed: Date.now() % 100000, first: true });
+    const [found, taught, lines] = [['sprout'], [], []];
+    const step = () => {
+        const free = now.cells.map((what, i) => (what === '' ? i : -1)).filter((i) => i >= 0);
+        const good = free.filter((i) => E.hint(now, i)).sort((a, b) => E.WORTH[E.hint(now, b)] - E.WORTH[E.hint(now, a)]);
+        const beside = free.filter((i) => E.near(now.cells, i).some((j) => now.cells[j] === now.hand));
+        const place = [...good, ...beside, ...free][0];
+        const { night: next, story } = E.play(now, place === undefined ? 'F' : E.PLACES[place]);
+        now = next;
+        play(story, found);
+        const line = words.lineFor(now, story, { found, taught, said: lines });
+        if (line.taught) taught.push(line.taught);
+        lines.push(line.text); said.textContent = line.text;
+        story.forEach((one) => { if (one.kind === 'grow' && !found.includes(one.next)) found.push(one.next); });
+        if (now.over) night.onclick();
+    };
+    timer = setInterval(step, 1000);
+    step();
+};
+</script>
+</body>
+</html>

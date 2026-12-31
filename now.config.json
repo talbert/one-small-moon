@@ -1,0 +1,9 @@
+{
+    "scope": "x_906694_smallmoon",
+    "scopeId": "784326a6fba5f512757fada94e94ed2d",
+    "name": "One Small Moon",
+    "tsconfigPath": "./src/server/tsconfig.json",
+    "serverModulesDir": "src",
+    "serverModulesIncludePatterns": ["server/**/*.ts", "server/**/*.js", "engine/**/*.js", "words/**/*.js", "art/**/*.js"],
+    "metadataDir": "src/native/assets/metadata"
+}

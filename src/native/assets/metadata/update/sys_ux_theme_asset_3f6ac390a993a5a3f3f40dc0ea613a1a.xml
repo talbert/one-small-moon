@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<record_update table="sys_ux_theme_asset">
+  <sys_ux_theme_asset action="INSERT_OR_UPDATE">
+    <sys_id>3f6ac390a993a5a3f3f40dc0ea613a1a</sys_id>
+    <sys_scope display_value="x_906694_smallmoon">784326a6fba5f512757fada94e94ed2d</sys_scope>
+    <sys_update_name>sys_ux_theme_asset_3f6ac390a993a5a3f3f40dc0ea613a1a</sys_update_name>
+    <name>One Small Moon tab icon</name>
+    <category>image</category>
+  </sys_ux_theme_asset>
+  <sys_attachment action="INSERT_OR_UPDATE">
+    <sys_id>632504782bb518b2e5af6121db8e261b</sys_id>
+    <table_name>sys_ux_theme_asset</table_name>
+    <table_sys_id>3f6ac390a993a5a3f3f40dc0ea613a1a</table_sys_id>
+    <file_name>favicon.svg</file_name>
+    <content_type>image/svg+xml</content_type>
+    <compressed>true</compressed>
+    <chunk_size_bytes>700000</chunk_size_bytes>
+    <size_bytes>1215</size_bytes>
+    <size_compressed>445</size_compressed>
+    <state>pending</state>
+    <hash>b13742aea10e4948751e199193b6818c18a15beaeb789c1ec31f75485d2fcef1</hash>
+  </sys_attachment>
+  <sys_attachment_doc action="INSERT_OR_UPDATE">
+    <sys_id>fe2cdbcf548197695f9b1d9d059aae8b</sys_id>
+    <sys_attachment>632504782bb518b2e5af6121db8e261b</sys_attachment>
+    <position>0</position>
+    <length>16</length>
+    <data>H4sIAAAAAAAC/w==</data>
+  </sys_attachment_doc>
+  <sys_attachment_doc action="INSERT_OR_UPDATE">
+    <sys_id>28370bfd0622c344aabf4f64a3072a76</sys_id>
+    <sys_attachment>632504782bb518b2e5af6121db8e261b</sys_attachment>
+    <position>1</position>
+    <length>580</length>
+    <data>hVTbjoMgEH3fr5iwz1QY1NpNbdJ22zc/otm6YtKLUaONX7+A4qV1d4MQZJjLOWfCuqgSeFwvtyIksiyzD8ep63pRi8U9TxxkjDnqBoEqjevd/RESBgwEqo9AnZ5LGRK9lXGayLLdF/KUxTSPb+c4T29JSL7ytMgO5yQuyGadnUoJ3+nlEpJ3zjmBc0gizoFJUXHJ+0m7ZXrKJZ1Z8OkOr1DNQBtx1oFqDxro+GpLzenMapxpIM12KGlY0N4Ze4nuQkOcKdzDpx4dYoSVwYYtSJR9rQMiW7zoQrc2YQHMAXPNVX9UEf6GAJtoBTzoo9rzIWdz9UD0FU3t+v8F4WqrR4cwUAgNz9hcEZ5V+kOh/8TBPoyvpjujCx3UMYIMVFhbp24TcQbctXVGPqAl/gWct9+vgm3fsOPWxA6IeOmE5rqEaRNPxEJTFPb64Ezb7JgebV4lGPbRqKim5Khsqq+YnDbHGHUTIQN0FWmWZzQUoCe9CgeejOG5EH70d8IS4IJQeUbAbX+1iHGKVIy7jvuw/I3ko8rhHdocgRbDYBQKmOieCPWjnfSztHn7AQn7GNC/BAAA</data>
+  </sys_attachment_doc>
+</record_update>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<record_update table="sys_ux_theme_asset">
+  <sys_ux_theme_asset action="INSERT_OR_UPDATE">
+    <sys_id>c84499efca8a12586dd0a72f437665bc</sys_id>
+    <sys_scope display_value="x_906694_smallmoon">784326a6fba5f512757fada94e94ed2d</sys_scope>
+    <sys_update_name>sys_ux_theme_asset_c84499efca8a12586dd0a72f437665bc</sys_update_name>
+    <name>One Small Moon logo</name>
+    <category>image</category>
+  </sys_ux_theme_asset>
+  <sys_attachment action="INSERT_OR_UPDATE">
+    <sys_id>b505f4786df46543bf3b21dcd358d6f7</sys_id>
+    <table_name>sys_ux_theme_asset</table_name>
+    <table_sys_id>c84499efca8a12586dd0a72f437665bc</table_sys_id>
+    <file_name>logo.svg</file_name>
+    <content_type>image/svg+xml</content_type>
+    <compressed>true</compressed>
+    <chunk_size_bytes>700000</chunk_size_bytes>
+    <size_bytes>1283</size_bytes>
+    <size_compressed>489</size_compressed>
+    <state>pending</state>
+    <hash>586a37dce04376fa0c3fbfd16c28d8d3cae705401c904f6d393cdd57f8b72cd2</hash>
+  </sys_attachment>
+  <sys_attachment_doc action="INSERT_OR_UPDATE">
+    <sys_id>9148d0fb02dc7f30dbf64f71351822e7</sys_id>
+    <sys_attachment>b505f4786df46543bf3b21dcd358d6f7</sys_attachment>
+    <position>0</position>
+    <length>16</length>
+    <data>H4sIAAAAAAAC/w==</data>
+  </sys_attachment_doc>
+  <sys_attachment_doc action="INSERT_OR_UPDATE">
+    <sys_id>0c55df5be1276c372058352747b6982b</sys_id>
+    <sys_attachment>b505f4786df46543bf3b21dcd358d6f7</sys_attachment>
+    <position>1</position>
+    <length>640</length>
+    <data>hVTbjpswEH3vV4y8z17sMbCkCpE2u9k31Id+AW1cjMQlAgQrvr62uSdsK2PLeDwz58wZ+Vi3CVRlJkOS5gmBuEpjmsW/ZBaSH4WEn3mcZRCVZUHgM8+KOiSqaW7fHafruudOPJdV4iBjzNGBCLSp7M7lZ0gYMBCoPwJdem1USMxWyTRRzbCvVXyTtJLFVVZpkYTkd5XWt8s1kTU5HZu0yeRpi+DoDKfHW9wo+JNmGuMT55zANSQR58CUaLni86Tjsj3liu4seHeHt6hnYIy460CNBw1MfL2l9nRntc40UHa7QFoWnO6svcR4oSfOlu7l3YyRMcLBcsOBJKoZ68JoAi/G0INNTAT2iLn2qr9ChF8xwD46AA/mqNP5krPPPRAzoq3d/D8wPLyaMTIMNENbZ+xzhHuV/qHQ/8TBOYyvp7ujC13UsYIspZhso7p9xBlwd8IZ+YBT4R/IeW9vh+B1bth1a+JIRDx0Qp+/wLaJN2KhBYWzPrjTNmdmxpBXC4ZzNCrabXF0Nt1XTG2bY826j5ABurpoU53RlgA95bW41Mka7oHwD/8spgK4IHSeFfGpvwbGuGUq1l3HfXj5qsgfOod3GXIERgzLUWhiYnwi9I9xMm/W6dtff2x0NwMFAAA=</data>
+  </sys_attachment_doc>
+</record_update>
